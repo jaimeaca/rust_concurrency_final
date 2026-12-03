@@ -309,3 +309,95 @@ fn compare_solution_with_baseline() {
         100.0 * (baseline - candidate) / baseline
     );
 }
+
+
+// my own tests 
+
+
+// checks that two different workers have overlapping execution times 
+#[test]
+fn workers_run_together() {
+    let result = run_tasks(tasks(8, 10), Duration::ZERO);
+
+    assert_eq!(result.counters.completed, 8);
+
+    let first = &result.tasks[0];
+    let second = &result.tasks[1];
+
+    assert_ne!(first.worker_id, second.worker_id);
+    assert!(first.start < second.finish);
+    assert!(second.start < first.finish);
+}
+
+// checks if a job costing 10 can run when first job cost 35 and we only have 
+// 20 units available
+
+#[test]
+fn skip_job_that_does_not_fit() {
+    let mut policy = Solution::default();
+
+    for task in tasks(1, 35) {
+        policy.push(WaitingTask {
+            task,
+            arrived_at: Duration::ZERO,
+        });
+    }
+
+    for task in tasks(1, 10) {
+        policy.push(WaitingTask {
+            task,
+            arrived_at: Duration::ZERO,
+        });
+    }
+
+    let free = Capacity {
+        slots: 1,
+        budget: 20,
+    };
+
+    let job = policy.pop(free, Duration::ZERO).unwrap();
+
+    assert_eq!(job.task.cpu_cost, 10);
+    assert_eq!(policy.len(), 1);
+}
+
+// checks that a shorter job can run while the first job waits
+// and a longer job is skioped if it can delay first job
+#[test]
+fn backfill_never_delays_the_front_job() {
+    let job = |id, cost, duration_ms| WaitingTask {
+        task: Task {
+            id,
+            kind: TaskKind::Io,
+            duration_ms,
+            cpu_cost: cost,
+        },
+        arrived_at: Duration::ZERO,
+    };
+    let mut policy = Solution::default();
+
+    policy.push(job(1, 60, 1000));
+    let first = policy
+        .pop(
+            Capacity {
+                slots: 8,
+                budget: 100,
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
+    assert_eq!(first.task.id, 1);
+
+    policy.push(job(2, 90, 1000));
+    policy.push(job(3, 30, 5000));
+    let free = Capacity {
+        slots: 7,
+        budget: 40,
+    };
+    assert!(policy.pop(free, Duration::ZERO).is_none());
+
+    policy.push(job(4, 30, 500));
+    let picked = policy.pop(free, Duration::ZERO).unwrap();
+    assert_eq!(picked.task.id, 4);
+    assert_eq!(policy.len(), 2);
+}

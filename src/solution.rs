@@ -12,6 +12,7 @@ use crate::engine::Pool;
 #[derive(Default)]
 pub(crate) struct Solution {
     q: VecDeque<WaitingTask>,
+    running: Vec<(Duration, u32)>,
 }
 
 impl Policy for Solution {
@@ -19,6 +20,8 @@ impl Policy for Solution {
         self.q.push_back(j); // new jobs go to the back of the line
     }
 
+    /*
+    original
     fn pop(&mut self, f: Capacity, _t: Duration) -> Option<WaitingTask> {
         if self.q.is_empty() {
             return None;
@@ -27,6 +30,47 @@ impl Policy for Solution {
             return self.q.pop_front();
         }
         None // front job doesnt fit so everybody waits. NO CUTTING
+    }*/
+
+    fn pop(&mut self, f: Capacity, now: Duration) -> Option<WaitingTask> {
+        if f.slots == 0 || self.q.is_empty() {
+            return None;
+        }
+
+        self.running.sort();
+        let in_use = NUM_WORKERS - f.slots;
+        while self.running.len() > in_use {
+            self.running.remove(0);
+        }
+
+        if f.fits(&self.q[0]) {
+            return self.take(0, now);
+        }
+
+        let front_cost = self.q[0].task.cpu_cost;
+        let mut avail = f.budget;
+        let mut shadow = None;
+        let mut extra = 0;
+        for &(end, cost) in &self.running {
+            avail += cost;
+            if avail >= front_cost {
+                shadow = Some(end.max(now));
+                extra = avail - front_cost;
+                break;
+            }
+        }
+
+        let pick = (1..self.q.len()).find(|&i| {
+            let t = &self.q[i].task;
+            f.fits(&self.q[i])
+                && match shadow {
+                    Some(s) => {
+                        now + Duration::from_millis(t.duration_ms) <= s || t.cpu_cost <= extra
+                    }
+                    None => true,
+                }
+        })?;
+        self.take(pick, now)
     }
 
     fn len(&self) -> usize {
@@ -34,11 +78,19 @@ impl Policy for Solution {
     }
 }
 
+
 // the engine was missing some stuff so i put it all here, way easier to find :)
 impl Solution {
+    fn take(&mut self, i: usize, now: Duration) -> Option<WaitingTask> {
+        let job = self.q.remove(i)?;
+        let end = now + Duration::from_millis(job.task.duration_ms);
+        self.running.push((end, job.task.cpu_cost));
+        Some(job)
+    }
+
     // job got sent to a worker so it takes a worker. budget is NOT counted here on purpose!!
     // the job is just sitting in the channel so why would it use budget. see on_start
-    pub(crate) fn on_dispatch(c: &mut Counters, _t: &Task) {
+    /*pub(crate) fn on_dispatch(c: &mut Counters, _t: &Task) {
         c.workers_reserved += 1;
         c.dispatched += 1;
         if c.workers_reserved > c.peak_workers {
@@ -53,6 +105,23 @@ impl Solution {
         if c.cpu_reserved > c.peak_cpu {
             c.peak_cpu = c.cpu_reserved;
         }
+    }*/
+    pub(crate) fn on_dispatch(c: &mut Counters, t: &Task) {
+    c.workers_reserved += 1;
+    c.dispatched += 1;
+    c.cpu_reserved += t.cpu_cost;
+
+    if c.workers_reserved > c.peak_workers {
+        c.peak_workers = c.workers_reserved;
+    }
+
+    if c.cpu_reserved > c.peak_cpu {
+        c.peak_cpu = c.cpu_reserved;
+    }
+        }
+
+    pub(crate) fn on_start(c: &mut Counters, _t: &Task) {
+    c.started += 1;
     }
 
     // how many workers and how much budget are free. the min(100) is just so it cant
@@ -67,9 +136,14 @@ impl Solution {
     // e = nothing waiting, z = producer is done.
     // ALSO stop when every job that came in is finished. jobs come nonstop so that
     // means we are done. this way it never gets stuck at the end!!
-    pub(crate) fn should_stop(c: &Counters, e: bool, z: bool) -> bool {
+    
+    /*pub(crate) fn should_stop(c: &Counters, e: bool, z: bool) -> bool {
         let d = c.completed > 0 && c.completed == c.arrived;
         e && (z || d)
+    }*/
+
+    pub(crate) fn should_stop(_c: &Counters, e: bool, z: bool) -> bool {
+    e && z
     }
 
     // every worker grabs the next job and runs it. while let is shorter than a loop
@@ -80,7 +154,17 @@ impl Solution {
         p: Arc<Pool>,
     ) -> Vec<TaskRecord> {
         let mut v = Vec::new();
-        while let Ok(x) = rx.lock().unwrap().recv() {
+        /*while let Ok(x) = rx.lock().unwrap().recv() {*/
+        loop {
+    let job = {
+        let receiver = rx.lock().unwrap();
+        receiver.recv()
+    };
+
+    let x = match job {
+        Ok(x) => x,
+        Err(_) => break,
+    };
             let t = x.task;
             let a = p.start_task(w, &t);
             t.run();
