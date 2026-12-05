@@ -28,7 +28,43 @@ After making the change, I ran all 17 active tests passed, with one ignored test
 I asked AI to review my progress again, and it recommended investigating worker synchronization because the original implementation held the receiver's Mutex lock while processing jobs. I searched the source code and found the issue in run_worker() in src/solution.rs. I changed the implementation so the receiver lock is released immediately after a worker receives a job, rather than remaining locked during execution. This allows other workers to receive jobs while another worker is busy. The changes resulted in all 18 active tests passing, with one ignored test. The execution time also decreased from approximately 1.52 seconds to 0.55 seconds. This suggested that the synchronization change improved how workers handled incoming jobs, although I still needed a dedicated test to verify that multiple workers were executing jobs concurrently.
 To verify the worker synchronization change, I added another test called workers_execute_tasks_concurrently to src/tests.r. The test creates eight jobs that arrive at the same time and checks whether at least two jobs have overlapping execution periods. The test passed, confirming that multiple workers can execute jobs concurrently. The project now has 19 passing tests, no failures, and one ignored benchmark test. This gave me additional confidence that the worker synchronization change was working correctly.
 
-* i was not able to get a 2nd classmates step 2 unfortuntely :( *
+Jayden Rosillo:
+Cycle 1 Attempt:
+I started by forking the repository and opening it in GitHub. I then ran the original tests to see what were the problems exactly. There were 10 tests that passed, 7 failed, and 1 was ignored.
+
+Consultation: 
+I looked at the results of the failed tests to try understanding the problems. Some of the failed tests had to do with the budget and jobs not being completed. I alos noticed that one worker was completing mutiple jobs one at a time.
+
+Implementation:
+I was able to figure out some of the issues by running the tests. I am still going through the code to go over it before I make changes.
+
+Cycle 2 Attempt:
+I looked through solution.rs to understand why only one worker was running. I noticed the while let loop but did not understand how the lock worked.
+
+Consultation: 
+I learned that the lock was preventing other workers from receiving jobs. I needed to release the lock before running the job. 
+
+Implementation: 
+I replaced the while let loop with a regular one and ran the tests again. The workers started to run at the same there were still 7 failed tests though. 
+
+Cycle 3 Attempt:
+
+I looked through the code to understand why the budget was going past 100 and why it was ending early. At first I was kind of confused about how the budget was being counted and what was causing the program to stop early.
+
+Consultation:
+I learned that the budget needed to be counted when a job was assigned instead of just when it started. I also learned that an empty queue did not mean all jobs had arrived.
+
+Implementation:
+I then moved the budget calculation to on_dispatch and changed the condition in should_stop. I ran the tests after and ended up with 17 passed.
+
+Cycle 4 Attempt:
+I ran the performance test and noticed that our solution was slightly slower than the baseline. I was a bit cconfused about how to improve it and how to create the appropiate tests.
+
+Consultation: 
+After doing some research, I understood that the original code only checked the first job in the queue, which led to smaller jobs to wait. I also reviewed the existing tests to better understand how to create my own. 
+
+Implementation:
+I changed the pop function to find the first job that fits the available budget and worker capacity. After running the test again, I got a 1.68% improvement. I then added two tests to make sure the new scheduling method worked. I got 19
 
 ## Step 4) Reflections (What i learned)
 
